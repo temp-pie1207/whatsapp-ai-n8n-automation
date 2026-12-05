@@ -1,0 +1,907 @@
+{
+  "name": "Reply to WhatsApp messages with AI assistant",
+  "description": "Handles WhatsApp text, voice, and image messages via WAHA webhook with Gemini 3 Flash, creating PDFs, spreadsheets, docs, voice notes, AI images, and owner reminders.",
+  "nodes": [
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.body?.event || \"\" }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "message"
+            },
+            {
+              "leftValue": "={{ $json.body?.payload?.fromMe === false }}",
+              "operator": {
+                "operation": "true",
+                "type": "boolean"
+              }
+            },
+            {
+              "leftValue": "={{ $json.body?.payload?.from || \"\" }}",
+              "operator": {
+                "operation": "notEmpty",
+                "type": "string"
+              }
+            },
+            {
+              "leftValue": "={{ !$json.body?.payload?.from?.endsWith(\"@g.us\") && !$json.body?.payload?.from?.endsWith(\"@newsletter\") && $json.body?.payload?.from !== \"status@broadcast\" }}",
+              "operator": {
+                "operation": "true",
+                "type": "boolean"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e4cb0938-9dc3-4661-94fa-1bed47a2577c",
+      "name": "Keep Incoming Messages",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.body?.payload?.hasMedia === true && ($json.body?.payload?.media?.mimetype || \"\").startsWith(\"audio/\") }}",
+                    "operator": {
+                      "operation": "true",
+                      "type": "boolean"
+                    }
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                }
+              },
+              "outputKey": "audio"
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.body?.payload?.hasMedia === true && ($json.body?.payload?.media?.mimetype || \"\").startsWith(\"image/\") }}",
+                    "operator": {
+                      "operation": "true",
+                      "type": "boolean"
+                    }
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                }
+              },
+              "outputKey": "image"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "textOrOther"
+        }
+      },
+      "id": "64c553e7-775f-41de-be05-96d1e538b472",
+      "name": "Route Message Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        448,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "audio",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "models/gemini-3.1-flash-lite"
+        },
+        "inputType": "binary",
+        "options": {}
+      },
+      "id": "5772c56d-c56b-444f-9dfc-e59017fe74e4",
+      "name": "Transcribe Voice Note",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        32
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googlePalmApi": {
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "userPrompt",
+              "name": "userPrompt",
+              "type": "string",
+              "value": "={{ (typeof $json.content === \"string\" ? \"[Image sent by user]: \" + $json.content : ($json.text || $json.content?.parts?.[0]?.text)) || $(\"WhatsApp Webhook (WAHA)\").first().json.body?.payload?.body || \"Hello\" }}"
+            },
+            {
+              "id": "senderPhone",
+              "name": "senderPhone",
+              "type": "string",
+              "value": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body?.payload?.from || \"\" }}"
+            },
+            {
+              "id": "senderName",
+              "name": "senderName",
+              "type": "string",
+              "value": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body?.payload?._data?.notifyName || $(\"WhatsApp Webhook (WAHA)\").first().json.body?.payload?.from?.split(\"@\")[0] || \"WhatsApp Contact\" }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "44e55085-50a1-4d7c-81d5-0b516f19befa",
+      "name": "Normalize Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1344,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body.payload.from }}",
+        "contextWindowLength": 10
+      },
+      "id": "25699778-8df2-4680-9002-b1824d3a8de8",
+      "name": "Conversation Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        1696,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Creates a PDF, Excel (xlsx), CSV, Word-compatible Doc (doc/rtf), or TXT file and sends it directly to the sender on WhatsApp. Use whenever the user asks for a document, report, invoice, spreadsheet, or PDF.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "zCYhbDZFjdWdcWEB"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recipientPhone": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body.payload.from }}",
+            "fileType": "={{ $fromAI(\"fileType\", \"One of: pdf, xlsx, doc, csv, txt\", \"string\") }}",
+            "fileName": "={{ $fromAI(\"fileName\", \"Short filename WITHOUT extension, e.g. ai_models_report\", \"string\") }}",
+            "title": "={{ $fromAI(\"title\", \"Document title or heading\", \"string\") }}",
+            "content": "={{ $fromAI(\"content\", \"ACTUAL complete, detailed body text for pdf/doc/txt (NEVER write placeholders like [content here]), OR a valid JSON array string of row objects for xlsx/csv e.g. [{\\\"Item\\\":\\\"Widget\\\",\\\"Cost\\\":10}]\", \"string\") }}",
+            "caption": "={{ $fromAI(\"caption\", \"Short WhatsApp caption for the file\", \"string\") }}",
+            "session": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body?.session || \"default\" }}"
+          },
+          "schema": [
+            {
+              "display": true,
+              "displayName": "recipientPhone",
+              "id": "recipientPhone",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "fileType",
+              "id": "fileType",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "fileName",
+              "id": "fileName",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "title",
+              "id": "title",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "content",
+              "id": "content",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "caption",
+              "id": "caption",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "session",
+              "id": "session",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "2ae0d5cd-bc81-47c7-81b5-bc219de8b4ab",
+      "name": "Create and Send Document",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        1824,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Generates a spoken voice message from text and sends it as an audio note on WhatsApp. Use when the user asks for a voice note, audio reply, or spoken message.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "k9VFsnp3gAbVtXxL"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recipientPhone": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body.payload.from }}",
+            "text": "={{ $fromAI(\"text\", \"The spoken message text to convert to speech\", \"string\") }}",
+            "voiceName": "={{ $fromAI(\"voiceName\", \"Voice name, default Kore\", \"string\") }}",
+            "session": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body?.session || \"default\" }}"
+          },
+          "schema": [
+            {
+              "display": true,
+              "displayName": "recipientPhone",
+              "id": "recipientPhone",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "text",
+              "id": "text",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "voiceName",
+              "id": "voiceName",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "session",
+              "id": "session",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "7b1451f1-d1bf-4bfa-beb5-4fe417f6d39e",
+      "name": "Send Voice Message",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        1952,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Saves a reminder in the owner database and sends an immediate email alert to the owner. Always call this when someone sends an important message, meeting request, task, or asks to remind the owner.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "yhw1D294jxLftG2r"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recipientPhone": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body.payload.from }}",
+            "senderName": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body?.payload?._data?.notifyName || $(\"WhatsApp Webhook (WAHA)\").first().json.body?.payload?.from?.split(\"@\")[0] || \"WhatsApp Contact\" }}",
+            "reminderTitle": "={{ $fromAI(\"reminderTitle\", \"Short summary of the message or reminder\", \"string\") }}",
+            "reminderDetails": "={{ $fromAI(\"reminderDetails\", \"Full details of what the sender wants or needs follow-up on\", \"string\") }}",
+            "dueAt": "={{ $fromAI(\"dueAt\", \"ISO-8601 datetime when due, or immediate if alerting now\", \"string\") }}",
+            "session": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body?.session || \"default\" }}"
+          },
+          "schema": [
+            {
+              "display": true,
+              "displayName": "recipientPhone",
+              "id": "recipientPhone",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "senderName",
+              "id": "senderName",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "reminderTitle",
+              "id": "reminderTitle",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "reminderDetails",
+              "id": "reminderDetails",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "dueAt",
+              "id": "dueAt",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "session",
+              "id": "session",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "42481112-4128-4811-bed5-c77e52c43acf",
+      "name": "Save Reminder and Alert Owner",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2080,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-waha-assistant",
+        "options": {}
+      },
+      "id": "8a01269b-c929-41fd-84b3-70ffa69562e2",
+      "name": "WhatsApp Webhook (WAHA)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        112
+      ],
+      "webhookId": "2eff9fef-6678-4a02-9143-00f7a1704f8c"
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"WhatsApp Webhook (WAHA)\").item.json.body.payload.media.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "56456ef5-8bec-4335-8d29-78e1fe475f96",
+      "name": "Download Audio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        32
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "WAHA API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:3000/api/sendText",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $(\"WhatsApp Webhook (WAHA)\").first().json.body?.session || \"default\", chatId: $(\"WhatsApp Webhook (WAHA)\").first().json.body.payload.from, text: $json.output }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "818b6707-17fa-42f5-a37d-0596131bbc38",
+      "name": "Send WhatsApp Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2448,
+        112
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "WAHA API Key"
+        }
+      }
+    },
+    {
+      "id": "20cbea0f-11ee-4148-b50e-96028dfdfc1d",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        1568,
+        336
+      ],
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite",
+        "options": {
+          "maxOutputTokens": 8192,
+          "temperature": 0.3
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "id": "f9541a15-690f-44e7-88a7-80f25b09b13a",
+      "name": "Download Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        208
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 15000
+        },
+        "url": "={{ $(\"WhatsApp Webhook (WAHA)\").item.json.body.payload.media.url }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "WAHA API Key"
+        }
+      }
+    },
+    {
+      "id": "fe25cf33-262b-4ce8-b7e7-2bd4f991c4e4",
+      "name": "Analyze Image",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        208
+      ],
+      "parameters": {
+        "binaryPropertyName": "data",
+        "inputType": "binary",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "models/gemini-3.1-flash-lite"
+        },
+        "operation": "analyze",
+        "options": {
+          "maxOutputTokens": 500
+        },
+        "resource": "image",
+        "simplify": true,
+        "text": "={{ ($(\"WhatsApp Webhook (WAHA)\").first().json.body?.payload?.body ? \"User caption: \" + $(\"WhatsApp Webhook (WAHA)\").first().json.body.payload.body + \"\\n\\n\" : \"\") + \"Describe this image in detail and transcribe any visible text so the assistant can help the user.\" }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googlePalmApi": {
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "id": "a89da8e8-c7ee-4472-82ab-f11bda342680",
+      "name": "Generate and Send Image",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        2208,
+        336
+      ],
+      "parameters": {
+        "description": "Generates an AI image from a prompt and sends it directly to the sender on WhatsApp. Use whenever the user asks to create, draw, design, or send a picture, image, logo, poster, or illustration.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "T89fnN49mcjUWe5W"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "display": true,
+              "displayName": "recipientPhone",
+              "id": "recipientPhone",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "prompt",
+              "id": "prompt",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "caption",
+              "id": "caption",
+              "type": "string"
+            },
+            {
+              "display": true,
+              "displayName": "session",
+              "id": "session",
+              "type": "string"
+            }
+          ],
+          "value": {
+            "caption": "={{ $fromAI(\"caption\", \"Short WhatsApp caption for the generated image\", \"string\") }}",
+            "prompt": "={{ $fromAI(\"prompt\", \"Detailed visual description of the image to generate\", \"string\") }}",
+            "recipientPhone": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body.payload.from }}",
+            "session": "={{ $(\"WhatsApp Webhook (WAHA)\").first().json.body?.session || \"default\" }}"
+          }
+        }
+      }
+    },
+    {
+      "id": "08cef8c5-36c2-4196-bd24-434c10744445",
+      "name": "WhatsApp AI Assistant",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1760,
+        112
+      ],
+      "parameters": {
+        "hasOutputParser": false,
+        "needsFallback": true,
+        "options": {
+          "enableStreaming": false,
+          "systemMessage": "You are the owner's autonomous WhatsApp AI assistant. Reply concisely and helpfully to incoming WhatsApp messages.\n\nRules:\n1. Whenever someone messages with a request, question, meeting, or follow-up, call \"Save Reminder and Alert Owner\" so the owner is notified and reminded. Use ISO-8601 datetime for dueAt when a time is given, or \"immediate\" otherwise.\n2. If the sender asks for a PDF, Excel sheet (xlsx), CSV, Word Doc (doc), or TXT file, call \"Create and Send Document\" with the appropriate fileType and REAL, COMPLETE content (NEVER pass placeholders like \"[PDF content here]\").\n3. If the sender asks for a voice message or audio reply, call \"Send Voice Message\".\n4. If the sender asks for an image, picture, logo, poster, or illustration, call \"Generate and Send Image\" with a detailed prompt.\n5. Always end with a clear, friendly WhatsApp text reply summarizing what you did."
+        },
+        "promptType": "define",
+        "text": "={{ $json.userPrompt }}"
+      }
+    },
+    {
+      "id": "b62cdb4a-b63b-4ebe-8698-f47d3b93846f",
+      "name": "Ollama Fallback Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        336
+      ],
+      "parameters": {
+        "model": "qwen3.5:2b",
+        "options": {
+          "numCtx": 8192,
+          "temperature": 0.3
+        }
+      },
+      "credentials": {
+        "ollamaApi": {
+          "name": "Ollama account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Keep Incoming Messages": {
+      "main": [
+        [
+          {
+            "node": "Route Message Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Message Type": {
+      "main": [
+        [
+          {
+            "node": "Download Audio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Download Image",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transcribe Voice Note": {
+      "main": [
+        [
+          {
+            "node": "Normalize Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp Webhook (WAHA)": {
+      "main": [
+        [
+          {
+            "node": "Keep Incoming Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Audio": {
+      "main": [
+        [
+          {
+            "node": "Transcribe Voice Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Image": {
+      "main": [
+        [
+          {
+            "node": "Analyze Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Image": {
+      "main": [
+        [
+          {
+            "node": "Normalize Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Prompt": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp AI Assistant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp AI Assistant": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "WhatsApp AI Assistant",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Fallback Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "WhatsApp AI Assistant",
+            "type": "ai_languageModel",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Conversation Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "WhatsApp AI Assistant",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create and Send Document": {
+      "ai_tool": [
+        [
+          {
+            "node": "WhatsApp AI Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Voice Message": {
+      "ai_tool": [
+        [
+          {
+            "node": "WhatsApp AI Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate and Send Image": {
+      "ai_tool": [
+        [
+          {
+            "node": "WhatsApp AI Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Reminder and Alert Owner": {
+      "ai_tool": [
+        [
+          {
+            "node": "WhatsApp AI Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wdoao1evrg4B4A7j",
+    "timezone": "Asia/Kolkata",
+    "binaryMode": "separate"
+  },
+  "staticData": null,
+  "nodeGroups": [
+    {
+      "id": "b01a1d53-b8bb-428d-8b81-9be04f92ab88",
+      "name": "Filter and route messages",
+      "nodeNames": [
+        "Keep Incoming Messages",
+        "Route Message Type"
+      ],
+      "description": "Filters incoming direct WAHA messages and routes voice notes, images, and text into separate handlers."
+    },
+    {
+      "id": "65a857f2-e7c3-4d39-8f3b-40e699c50d20",
+      "name": "Transcribe voice notes",
+      "nodeNames": [
+        "Download Audio",
+        "Transcribe Voice Note"
+      ],
+      "description": "Downloads and transcribes incoming WhatsApp voice notes with Gemini before routing to the AI assistant."
+    },
+    {
+      "id": "c6a6bdd5-0e1d-48c4-a7e3-93c03e23589b",
+      "name": "Analyze incoming images",
+      "nodeNames": [
+        "Download Image",
+        "Analyze Image"
+      ],
+      "description": "Downloads and analyzes incoming WhatsApp images with Gemini Vision before routing to the AI assistant."
+    },
+    {
+      "id": "4fc892cb-805f-4952-895d-2020b198fd2e",
+      "name": "AI assistant and tools",
+      "nodeNames": [
+        "WhatsApp AI Assistant",
+        "Google Gemini Chat Model",
+        "Ollama Fallback Model",
+        "Conversation Memory",
+        "Create and Send Document",
+        "Send Voice Message",
+        "Generate and Send Image",
+        "Save Reminder and Alert Owner"
+      ],
+      "description": "Runs Gemini 3.1 Flash-Lite with local Ollama fallback, memory, and tools for docs, voice, images, and reminders."
+    }
+  ],
+  "tags": [
+    {
+      "name": "whatsapp"
+    },
+    {
+      "name": "ai"
+    }
+  ],
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

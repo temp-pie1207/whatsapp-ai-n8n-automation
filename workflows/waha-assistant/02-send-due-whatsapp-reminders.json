@@ -1,0 +1,270 @@
+{
+  "name": "Send due WhatsApp reminders",
+  "description": "Polls the whatsapp_reminders Data Table every 5 minutes for pending due reminders, emails the owner via Gmail, and marks them sent.",
+  "nodes": [
+    {
+      "id": "7d2ba754-5278-40a7-b411-e4fe77fe2dcf",
+      "name": "Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "488bc8c6-b894-4a50-aa49-039c60419a24",
+      "name": "Fetch Pending Reminders",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Vw8Dn4mTOriAERSH"
+        },
+        "returnAll": true,
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "pending"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "52314b30-3d30-46ea-a9d5-c93de38aca35",
+      "name": "Keep Due Reminders",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ (() => { const d = ($json.dueAt || \"\").trim().toLowerCase(); if (!d || d === \"immediate\" || d === \"now\" || d === \"today\") return true; const dt = DateTime.fromISO($json.dueAt); return !dt.isValid || dt <= DateTime.now(); })() }}",
+              "operator": {
+                "operation": "true",
+                "type": "boolean"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "fb448b51-8103-47d3-a200-a4e1fbf23f27",
+      "name": "Send Due Reminder Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "your-email@example.com",
+        "subject": "={{ \"Due Reminder: \" + ($(\"Keep Due Reminders\").item.json.reminderTitle || \"WhatsApp Follow-up\") }}",
+        "emailType": "text",
+        "message": "={{ \"Reminder for WhatsApp contact: \" + ($(\"Keep Due Reminders\").item.json.senderName || \"Unknown\") + \" (\" + ($(\"Keep Due Reminders\").item.json.recipientPhone || \"\") + \")\\nScheduled for: \" + ($(\"Keep Due Reminders\").item.json.dueAt || \"now\") + \"\\n\\nDetails:\\n\" + ($(\"Keep Due Reminders\").item.json.reminderDetails || \"\") }}",
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "28370b01-8bdd-4a30-8937-5d2062788f59",
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "id": "2ebcba53-1c6e-46ea-aa93-95bc60c0f211",
+      "name": "Mark Reminder Sent",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Vw8Dn4mTOriAERSH"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $(\"Keep Due Reminders\").item.json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "sent"
+          },
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "type": "string",
+              "display": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3150e001-6450-4ecb-a627-495b188e3849",
+      "name": "Send Due Reminder WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "contentType": "json",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={{ JSON.stringify({ session: \"default\", chatId: \"YOUR_PERSONAL_WHATSAPP_NUMBER@c.us\", text: \"\u23f0 *Due Reminder*\\n\" + ($(\"Keep Due Reminders\").item.json.reminderTitle || \"WhatsApp Follow-up\") + \"\\nFrom: \" + ($(\"Keep Due Reminders\").item.json.senderName || \"Unknown\") + \" (\" + ($(\"Keep Due Reminders\").item.json.recipientPhone || \"\") + \")\\nScheduled: \" + ($(\"Keep Due Reminders\").item.json.dueAt || \"now\") + \"\\n\\n\" + ($(\"Keep Due Reminders\").item.json.reminderDetails || \"\") }) }}",
+        "method": "POST",
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "http://localhost:3000/api/sendText"
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "WAHA API Key"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Fetch Pending Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Pending Reminders": {
+      "main": [
+        [
+          {
+            "node": "Keep Due Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Due Reminder Email": {
+      "main": [
+        [
+          {
+            "node": "Mark Reminder Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep Due Reminders": {
+      "main": [
+        [
+          {
+            "node": "Send Due Reminder WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Due Reminder WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Send Due Reminder Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Due Reminder Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wdoao1evrg4B4A7j",
+    "timezone": "Asia/Kolkata"
+  },
+  "staticData": null,
+  "nodeGroups": [],
+  "tags": [
+    {
+      "name": "reminders"
+    },
+    {
+      "name": "whatsapp"
+    }
+  ],
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

@@ -1,0 +1,254 @@
+{
+  "name": "Generate and send WhatsApp voice message",
+  "description": "Converts text into speech using Gemini TTS and sends it as an audio voice message to the recipient on WhatsApp. Inputs: recipientPhone, text, voiceName. Returns { ok, sentAs } or { ok: false, error }.",
+  "nodes": [
+    {
+      "id": "6ccbb433-840d-4e9f-ab6e-1949ff2d226d",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        128
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "recipientPhone",
+              "type": "string"
+            },
+            {
+              "name": "text",
+              "type": "string"
+            },
+            {
+              "name": "voiceName",
+              "type": "string"
+            },
+            {
+              "name": "session",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9d291aa9-fa9d-4d0b-b5c0-a559d0225903",
+      "name": "Generate Speech with Gemini TTS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: $json.text }] }], generationConfig: { responseModalities: [\"AUDIO\"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: $json.voiceName || \"Kore\" } } } } }) }}",
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googlePalmApi": {
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "id": "953f9af8-05a6-4757-bf28-dd343f9d0a14",
+      "name": "Wrap PCM Audio as WAV",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        48
+      ],
+      "parameters": {
+        "jsCode": "// Gemini TTS returns raw 24kHz 16-bit mono PCM; prepend a 44-byte WAV header and return base64 for WAHA\nconst res = $input.first().json;\nconst b64 = res?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;\nif (!b64) {\n  throw new Error('Gemini TTS did not return audio data');\n}\nconst pcm = Buffer.from(b64, 'base64');\nconst header = Buffer.alloc(44);\nconst sampleRate = 24000;\nconst channels = 1;\nconst bitsPerSample = 16;\nconst byteRate = sampleRate * channels * (bitsPerSample / 8);\nconst blockAlign = channels * (bitsPerSample / 8);\n\nheader.write('RIFF', 0);\nheader.writeUInt32LE(36 + pcm.length, 4);\nheader.write('WAVE', 8);\nheader.write('fmt ', 12);\nheader.writeUInt32LE(16, 16);\nheader.writeUInt16LE(1, 20);\nheader.writeUInt16LE(channels, 22);\nheader.writeUInt32LE(sampleRate, 24);\nheader.writeUInt32LE(byteRate, 28);\nheader.writeUInt16LE(blockAlign, 32);\nheader.writeUInt16LE(bitsPerSample, 34);\nheader.write('data', 36);\nheader.writeUInt32LE(pcm.length, 40);\n\nconst wav = Buffer.concat([header, pcm]);\nconst wavB64 = wav.toString('base64');\nconst triggerData = $('When Executed by Another Workflow').first().json;\nconst rawPhone = String(triggerData.recipientPhone || '');\nconst chatId = rawPhone.includes('@') ? rawPhone : rawPhone.replace(/[^0-9]/g, '') + '@c.us';\nconst session = triggerData.session || 'default';\nreturn [{\n  json: { ok: true, session, chatId, audioBase64: wavB64 },\n  binary: {\n    data: {\n      data: wavB64,\n      mimeType: 'audio/wav',\n      fileName: 'voice_message.wav',\n      fileExtension: 'wav',\n    },\n  },\n}];"
+      }
+    },
+    {
+      "id": "e11d6946-5985-44b9-8226-c94e155024ad",
+      "name": "Return Success",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ok",
+              "name": "ok",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "sentAs",
+              "name": "sentAs",
+              "value": "audio",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b1e933a5-391d-4871-a0ac-0a922691eb6c",
+      "name": "Return Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        896,
+        224
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ok",
+              "name": "ok",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "error",
+              "name": "error",
+              "value": "={{ $json.error?.message || $json.message || \"Voice message failed\" }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d9669d21-6ea5-4d4f-a3f1-153d81ee1784",
+      "name": "Send WhatsApp Voice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        48
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "contentType": "json",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={{ JSON.stringify({ session: $json.session || \"default\", chatId: $json.chatId, file: { mimetype: \"audio/wav\", filename: \"voice_message.wav\", data: $json.audioBase64 }, convert: true }) }}",
+        "method": "POST",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "http://localhost:3000/api/sendVoice"
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "WAHA API Key"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Generate Speech with Gemini TTS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Speech with Gemini TTS": {
+      "main": [
+        [
+          {
+            "node": "Wrap PCM Audio as WAV",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wrap PCM Audio as WAV": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Voice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Voice": {
+      "main": [
+        [
+          {
+            "node": "Return Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wdoao1evrg4B4A7j"
+  },
+  "staticData": null,
+  "nodeGroups": [],
+  "tags": [
+    {
+      "name": "subworkflow"
+    },
+    {
+      "name": "tool"
+    },
+    {
+      "name": "whatsapp"
+    }
+  ],
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

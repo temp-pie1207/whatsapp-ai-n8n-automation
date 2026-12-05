@@ -1,0 +1,343 @@
+{
+  "name": "Draft Gmail replies with AI",
+  "description": "Polls unread Gmail messages, filters out automated senders, classifies whether a reply is needed using local Ollama, and creates an in-thread Gmail draft for human review before sending.",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 5,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "includeSpamTrash": false,
+          "includeDrafts": false,
+          "q": "-in:sent -in:drafts -from:me",
+          "readStatus": "unread"
+        },
+        "options": {
+          "downloadAttachments": false
+        }
+      },
+      "id": "fed3d52b-b708-44f6-aa07-eda344b5621b",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        288,
+        96
+      ],
+      "notes": "Polls unread inbox emails every 5 minutes (excluding sent/drafts). Uses simple=false so decoded text/html body, headers, sender address, and threadId are available.",
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "22222222-2222-4222-8222-222222222201",
+              "leftValue": "={{ (() => {\n  // Skip automated, newsletter, bulk, and empty emails before calling the LLM\n  const email = $('Gmail Trigger').item.json;\n  const fromAddr = (email.from?.value?.[0]?.address || email.from?.text || '').toLowerCase();\n  const headers = email.headers || {};\n  const bodyText = (email.text || email.html || '').trim();\n\n  const isNoReplySender = /(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce|notifications?@)/i.test(fromAddr);\n  const hasListUnsubscribe = Boolean(headers['list-unsubscribe']);\n  const autoSubmitted = String(headers['auto-submitted'] || '').toLowerCase();\n  const isAutoSubmitted = Boolean(autoSubmitted && autoSubmitted !== 'no');\n  const precedence = String(headers['precedence'] || '').toLowerCase();\n  const isBulkPrecedence = ['bulk', 'list', 'junk'].includes(precedence);\n  const hasAutoReplyHeader = Boolean(headers['x-autoreply'] || headers['x-auto-response-suppress']);\n\n  return Boolean(\n    fromAddr &&\n    bodyText &&\n    !isNoReplySender &&\n    !hasListUnsubscribe &&\n    !isAutoSubmitted &&\n    !isBulkPrecedence &&\n    !hasAutoReplyHeader\n  );\n})() }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f1c55e84-dda2-4081-b3d9-f428f8edae30",
+      "name": "Filter Automated Emails",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        544,
+        96
+      ],
+      "notes": "Deterministic pre-filter checking sender address and RFC email headers (List-Unsubscribe, Auto-Submitted, Precedence, X-Autoreply) to avoid wasting tokens on automated mail."
+    },
+    {
+      "parameters": {
+        "inputText": "={{ (() => {\n  // Pass sender, subject, and clean body text for intent classification\n  const email = $('Gmail Trigger').item.json;\n  const from = email.from?.text || email.from?.value?.[0]?.address || 'Unknown';\n  const subject = email.subject || '(no subject)';\n  const rawBody = email.text || (email.html || '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n  return `From: ${from}\\nSubject: ${subject}\\n\\nBody:\\n${rawBody.slice(0, 3000)}`;\n})() }}",
+        "categories": {
+          "categories": [
+            {
+              "category": "Needs Reply",
+              "description": "Direct emails from a real person or organization asking a question, making a request, scheduling a meeting, following up on a thread, or clearly expecting a response."
+            },
+            {
+              "category": "No Reply Needed",
+              "description": "Newsletters, receipts, invoices, order confirmations, shipping updates, security alerts, promotional offers, FYI announcements, or automated notifications that do not ask for or expect a reply."
+            }
+          ]
+        },
+        "options": {
+          "multiClass": false,
+          "fallback": "discard",
+          "enableAutoFixing": true
+        }
+      },
+      "id": "50bcf320-d7b0-4e55-a235-75b29e38a431",
+      "name": "Classify Reply Need",
+      "type": "@n8n/n8n-nodes-langchain.textClassifier",
+      "typeVersion": 1.1,
+      "position": [
+        800,
+        96
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Draft a reply to the following email.\n\nFrom: {{ $('Gmail Trigger').item.json.from?.text || $('Gmail Trigger').item.json.from?.value?.[0]?.address || 'Unknown' }}\nSubject: {{ $('Gmail Trigger').item.json.subject || '(no subject)' }}\n\nEmail body:\n{{ ($('Gmail Trigger').item.json.text || ($('Gmail Trigger').item.json.html || '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim()).slice(0, 6000) }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You are an executive email assistant drafting replies on behalf of the inbox owner.\n\nRules:\n- Write ONLY the email body text. Do NOT include a Subject line, metadata, or markdown code fences.\n- Match the sender's tone (warm, concise, professional) and respond in the same language as the incoming email.\n- Address every question or request directly. If information is missing or a decision is required from the inbox owner, insert a clear placeholder like [CONFIRM DATE/TIME] or [ADD DETAILS] instead of guessing or making commitments.\n- Keep the reply concise and ready to review in Gmail."
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "id": "438f5682-da2e-4e6b-9f1c-94a3f3a30930",
+      "name": "Draft Email Reply",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1168,
+        96
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "={{ /^re:/i.test($('Gmail Trigger').item.json.subject || '') ? $('Gmail Trigger').item.json.subject : 'Re: ' + ($('Gmail Trigger').item.json.subject || '(no subject)') }}",
+        "message": "={{ $('Draft Email Reply').item.json.text }}",
+        "options": {
+          "threadId": "={{ $('Gmail Trigger').item.json.threadId }}",
+          "sendTo": "={{ $('Gmail Trigger').item.json.replyTo?.value?.[0]?.address || $('Gmail Trigger').item.json.from?.value?.[0]?.address || $('Gmail Trigger').item.json.from?.text || '' }}"
+        }
+      },
+      "id": "33b63392-499a-4247-9b57-8694444a4f2a",
+      "name": "Create Gmail Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1536,
+        96
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "e87ef7b3-8bac-40d0-862c-5f62b0a257a8",
+      "notes": "Saves an in-thread Gmail draft (passing threadId lets Gmail attach In-Reply-To/References headers automatically) so you can review before sending.",
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "### Intake & Pre-filter\nPolls unread emails and drops no-reply, mailing-list, and auto-submitted messages before calling an LLM.",
+        "height": 256,
+        "width": 448,
+        "color": 5
+      },
+      "id": "c575b80f-2146-4c6d-ba42-92e097bea1c2",
+      "name": "Sticky: Intake & Pre-filter",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### AI Triage & Draft Generation\nRoutes emails needing a response through Text Classifier, then drafts a concise reply via Basic LLM Chain.",
+        "height": 464,
+        "width": 720,
+        "color": 5
+      },
+      "id": "30d50773-081e-4a13-bb49-286515047e62",
+      "name": "Sticky: AI Triage & Draft Generation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        752,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Human Review Draft\nCreates an in-thread Gmail draft for review.",
+        "height": 256,
+        "width": 208,
+        "color": 4
+      },
+      "id": "df26a5b4-6274-4c25-b3fc-02f1378b5d8b",
+      "name": "Sticky: Human Review Draft",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1488,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": "qwen3.5:2b",
+        "options": {
+          "think": false,
+          "temperature": 0,
+          "numCtx": 4096
+        }
+      },
+      "id": "1304faef-bd0f-413b-911c-4cdf4cbedfc5",
+      "name": "Classifier LLM (Ollama)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        800,
+        336
+      ],
+      "notes": "Local Ollama chat model (qwen3.5:2b). Requires an Ollama API credential pointing to http://localhost:11434.",
+      "credentials": {
+        "ollamaApi": {
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "qwen3.5:2b",
+        "options": {
+          "think": false,
+          "temperature": 0.4,
+          "numCtx": 8192
+        }
+      },
+      "id": "fc4511e1-8f7f-4f1c-bc60-87dae4757f80",
+      "name": "Reply Writer LLM (Ollama)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        1168,
+        336
+      ],
+      "notes": "Local Ollama chat model (qwen3.5:2b). Requires an Ollama API credential pointing to http://localhost:11434.",
+      "credentials": {
+        "ollamaApi": {
+          "name": "Ollama account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Filter Automated Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Automated Emails": {
+      "main": [
+        [
+          {
+            "node": "Classify Reply Need",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Reply Need": {
+      "main": [
+        [
+          {
+            "node": "Draft Email Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Email Reply": {
+      "main": [
+        [
+          {
+            "node": "Create Gmail Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classifier LLM (Ollama)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Classify Reply Need",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply Writer LLM (Ollama)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Draft Email Reply",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "nodeGroups": [],
+  "tags": [],
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

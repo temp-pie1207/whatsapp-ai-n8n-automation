@@ -1,0 +1,20 @@
+services:
+  waha:
+    image: devlikeapro/waha:latest
+    container_name: waha
+    restart: unless-stopped
+    ports:
+      - "3000:3000/tcp"
+    environment:
+      - WHATSAPP_HOOK_URL=${N8N_WEBHOOK_URL:-https://your-n8n-host.example.com/webhook/whatsapp-waha-assistant}
+      - WHATSAPP_HOOK_EVENTS=message
+      - WHATSAPP_API_KEY=${WAHA_API_KEY:?Set WAHA_API_KEY in .env before starting}
+      - WAHA_DASHBOARD_ENABLED=true
+      - WAHA_DASHBOARD_USERNAME=admin
+      - WAHA_DASHBOARD_PASSWORD=${WAHA_API_KEY}
+      - WHATSAPP_DEFAULT_ENGINE=NOWEB
+    volumes:
+      - waha_sessions:/app/.sessions
+
+volumes:
+  waha_sessions:

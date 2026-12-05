@@ -1,0 +1,292 @@
+{
+  "name": "Save reminder and alert owner",
+  "description": "Saves a WhatsApp follow-up or reminder to the whatsapp_reminders Data Table and immediately emails the owner via Gmail. Inputs: recipientPhone, senderName, reminderTitle, reminderDetails, dueAt. Returns { ok, reminderTitle, dueAt }.",
+  "nodes": [
+    {
+      "id": "57d92997-cd72-4a06-8295-a796a200ff0d",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "recipientPhone",
+              "type": "string"
+            },
+            {
+              "name": "senderName",
+              "type": "string"
+            },
+            {
+              "name": "reminderTitle",
+              "type": "string"
+            },
+            {
+              "name": "reminderDetails",
+              "type": "string"
+            },
+            {
+              "name": "dueAt",
+              "type": "string"
+            },
+            {
+              "name": "session",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ca212f07-6938-4de7-a6b2-b343cd4af0cb",
+      "name": "Save Reminder to Data Table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Vw8Dn4mTOriAERSH"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "recipientPhone": "={{ $json.recipientPhone || \"\" }}",
+            "senderName": "={{ $json.senderName || \"WhatsApp Contact\" }}",
+            "reminderTitle": "={{ $json.reminderTitle || \"WhatsApp Message\" }}",
+            "reminderDetails": "={{ $json.reminderDetails || \"\" }}",
+            "dueAt": "={{ $json.dueAt || \"immediate\" }}",
+            "status": "pending",
+            "notifyChannel": "both"
+          },
+          "schema": [
+            {
+              "id": "recipientPhone",
+              "displayName": "recipientPhone",
+              "type": "string",
+              "display": true
+            },
+            {
+              "id": "senderName",
+              "displayName": "senderName",
+              "type": "string",
+              "display": true
+            },
+            {
+              "id": "reminderTitle",
+              "displayName": "reminderTitle",
+              "type": "string",
+              "display": true
+            },
+            {
+              "id": "reminderDetails",
+              "displayName": "reminderDetails",
+              "type": "string",
+              "display": true
+            },
+            {
+              "id": "dueAt",
+              "displayName": "dueAt",
+              "type": "string",
+              "display": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "type": "string",
+              "display": true
+            },
+            {
+              "id": "notifyChannel",
+              "displayName": "notifyChannel",
+              "type": "string",
+              "display": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c9c1df0b-e038-478a-83fb-8f7e808d79a9",
+      "name": "Alert Owner via Gmail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "your-email@example.com",
+        "subject": "={{ \"WhatsApp Reminder: \" + ($(\"When Executed by Another Workflow\").first().json.reminderTitle || \"New Message\") }}",
+        "emailType": "text",
+        "message": "={{ \"From: \" + ($(\"When Executed by Another Workflow\").first().json.senderName || \"Unknown\") + \" (\" + ($(\"When Executed by Another Workflow\").first().json.recipientPhone || \"\") + \")\\nDue: \" + ($(\"When Executed by Another Workflow\").first().json.dueAt || \"immediate\") + \"\\n\\nDetails:\\n\" + ($(\"When Executed by Another Workflow\").first().json.reminderDetails || \"\") }}",
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "c0454e45-68d9-4938-a4a7-756426b96491",
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "id": "0ac37617-6532-4172-b1a1-eaefb59ada67",
+      "name": "Return Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ok",
+              "name": "ok",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "reminderTitle",
+              "name": "reminderTitle",
+              "value": "={{ $(\"When Executed by Another Workflow\").first().json.reminderTitle }}",
+              "type": "string"
+            },
+            {
+              "id": "dueAt",
+              "name": "dueAt",
+              "value": "={{ $(\"When Executed by Another Workflow\").first().json.dueAt }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "431a5c0b-8b18-4b48-9c74-4fa78ac6ed1c",
+      "name": "Send WhatsApp Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "contentType": "json",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={{ JSON.stringify({ session: $(\"When Executed by Another Workflow\").first().json.session || \"default\", chatId: \"YOUR_PERSONAL_WHATSAPP_NUMBER@c.us\", text: \"\ud83d\udd14 *WhatsApp Alert*\\nFrom: \" + ($(\"When Executed by Another Workflow\").first().json.senderName || \"Unknown\") + \" (\" + ($(\"When Executed by Another Workflow\").first().json.recipientPhone || \"\") + \")\\nTitle: \" + ($(\"When Executed by Another Workflow\").first().json.reminderTitle || \"New Message\") + \"\\nDue: \" + ($(\"When Executed by Another Workflow\").first().json.dueAt || \"immediate\") + \"\\n\\n\" + ($(\"When Executed by Another Workflow\").first().json.reminderDetails || \"\") }) }}",
+        "method": "POST",
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "http://localhost:3000/api/sendText"
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "WAHA API Key"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Save Reminder to Data Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Owner via Gmail": {
+      "main": [
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Reminder to Data Table": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Alert": {
+      "main": [
+        [
+          {
+            "node": "Alert Owner via Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert Owner via Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wdoao1evrg4B4A7j"
+  },
+  "staticData": null,
+  "nodeGroups": [],
+  "tags": [
+    {
+      "name": "subworkflow"
+    },
+    {
+      "name": "reminders"
+    },
+    {
+      "name": "tool"
+    }
+  ],
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

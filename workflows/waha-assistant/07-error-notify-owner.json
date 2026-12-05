@@ -1,0 +1,76 @@
+{
+  "name": "Notify owner on WhatsApp automation error",
+  "description": "Catches unhandled errors from the WhatsApp AI assistant, document/voice sub-workflows, and reminder scheduler, and emails failure details with execution links via Gmail.",
+  "nodes": [
+    {
+      "id": "0cf1e803-62a6-4aa6-9230-0545ee2979de",
+      "name": "On Workflow Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a7871c1a-b59b-4ba3-9bda-46c635f7a9ed",
+      "name": "Email Failure Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "your-email@example.com",
+        "subject": "={{ \"n8n Error: \" + ($json.workflow?.name || \"WhatsApp Automation\") + \" (\" + ($json.execution?.lastNodeExecuted || \"unknown node\") + \")\" }}",
+        "emailType": "text",
+        "message": "={{ \"Workflow: \" + ($json.workflow?.name || \"Unknown\") + \" (\" + ($json.workflow?.id || \"\") + \")\\nFailed node: \" + ($json.execution?.lastNodeExecuted || \"Unknown\") + \"\\nError: \" + ($json.execution?.error?.message || \"Unknown error\") + \"\\nDescription: \" + ($json.execution?.error?.description || \"\") + \"\\nExecution: \" + ($json.execution?.url || \"\") + \"\\nTime: \" + ($json.execution?.error?.timestamp ? DateTime.fromMillis($json.execution.error.timestamp).toISO() : DateTime.now().toISO()) }}",
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "142bf8a5-c3e8-4456-8ba0-b528cabd0435",
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "On Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Email Failure Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "nodeGroups": [],
+  "tags": [
+    {
+      "name": "whatsapp"
+    },
+    {
+      "name": "error-handler"
+    }
+  ],
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

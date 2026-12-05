@@ -1,0 +1,260 @@
+{
+  "name": "Generate and send WhatsApp image",
+  "description": "Generates an AI image using Google Gemini (gemini-3.1-flash-image-preview) and sends it directly to the recipient on WhatsApp via WAHA /api/sendImage. Inputs: recipientPhone, prompt, caption, session. Returns { ok, sentAs } or { ok: false, error }.",
+  "nodes": [
+    {
+      "id": "e1fa0645-36f1-46f1-8f64-6a3c370c7504",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        128
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "recipientPhone",
+              "type": "string"
+            },
+            {
+              "name": "prompt",
+              "type": "string"
+            },
+            {
+              "name": "caption",
+              "type": "string"
+            },
+            {
+              "name": "session",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "1596a06e-3db8-4ce6-a3c6-fc8ed92e461c",
+      "name": "Generate Image with Gemini",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        128
+      ],
+      "parameters": {
+        "resource": "image",
+        "operation": "generate",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "models/gemini-3.1-flash-image-preview"
+        },
+        "prompt": "={{ $json.prompt }}",
+        "options": {
+          "binaryPropertyOutput": "data"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googlePalmApi": {
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "id": "1828d31a-a1cc-4be4-9d08-f0043b2ad657",
+      "name": "Prepare Image Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        48
+      ],
+      "parameters": {
+        "jsCode": "// Read generated binary image buffer cleanly for WAHA /api/sendImage\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst meta = $input.first().binary.data;\nconst triggerData = $('When Executed by Another Workflow').first().json;\nconst rawPhone = String(triggerData.recipientPhone || '');\nconst chatId = rawPhone.includes('@') ? rawPhone : rawPhone.replace(/[^0-9]/g, '') + '@c.us';\nconst session = triggerData.session || 'default';\nreturn [{\n  json: {\n    session,\n    chatId,\n    mimeType: meta.mimeType || 'image/png',\n    fileName: meta.fileName || 'generated_image.png',\n    data: buf.toString('base64'),\n    caption: triggerData.caption || 'Here is your generated image',\n  },\n}];"
+      }
+    },
+    {
+      "id": "0105212f-2325-48c4-8061-95515dcebd2c",
+      "name": "Send WhatsApp Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        48
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:3000/api/sendImage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $json.session || \"default\", chatId: $json.chatId, file: { mimetype: $json.mimeType, filename: $json.fileName, data: $json.data }, caption: $json.caption }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "WAHA API Key"
+        }
+      }
+    },
+    {
+      "id": "4836ba74-5922-4e50-a3a6-bc3b55b03827",
+      "name": "Return Success",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ok",
+              "name": "ok",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "sentAs",
+              "name": "sentAs",
+              "value": "image",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "1e0a4183-5f40-4b80-b554-7a4ed8dc60a6",
+      "name": "Return Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        896,
+        224
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ok",
+              "name": "ok",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "error",
+              "name": "error",
+              "value": "={{ $json.error?.message || $json.message || \"Image generation or sending failed\" }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Generate Image with Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Image with Gemini": {
+      "main": [
+        [
+          {
+            "node": "Prepare Image Payload",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Image Payload": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Image": {
+      "main": [
+        [
+          {
+            "node": "Return Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wdoao1evrg4B4A7j"
+  },
+  "staticData": null,
+  "nodeGroups": [],
+  "tags": [
+    {
+      "name": "subworkflow"
+    },
+    {
+      "name": "tool"
+    },
+    {
+      "name": "whatsapp"
+    },
+    {
+      "name": "images"
+    }
+  ],
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

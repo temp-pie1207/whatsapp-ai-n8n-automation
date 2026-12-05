@@ -1,0 +1,518 @@
+{
+  "name": "Create and send WhatsApp document",
+  "description": "Generates a PDF, Excel (XLSX), CSV, RTF Doc, or TXT file from AI-supplied content and sends it directly to the recipient on WhatsApp. Inputs: recipientPhone, fileType, fileName, title, content, caption. Returns { ok, fileType, fileName, recipientPhone }.",
+  "nodes": [
+    {
+      "id": "5e319e6a-de77-4b80-b6f6-ce93dd1d083f",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        384
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "recipientPhone",
+              "type": "string"
+            },
+            {
+              "name": "fileType",
+              "type": "string"
+            },
+            {
+              "name": "fileName",
+              "type": "string"
+            },
+            {
+              "name": "title",
+              "type": "string"
+            },
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "caption",
+              "type": "string"
+            },
+            {
+              "name": "session",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "4fdfd208-450b-44b6-b878-3b976ae8dace",
+      "name": "Route File Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        224,
+        336
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "pdf",
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.fileType }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "pdf"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "xlsx",
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.fileType }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "xlsx"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "csv",
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.fileType }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "csv"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "doc",
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.fileType }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "doc"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "txt"
+        }
+      }
+    },
+    {
+      "id": "48ddd48f-b648-4fa5-8983-dd80b4295af2",
+      "name": "Build PDF Binary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Pure-JS PDF 1.4 generator with word wrapping and Markdown cleanup\nconst input = $input.first().json;\nconst title = String(input.title || 'Document').replace(/\\*\\*|__/g, '');\nconst body = String(input.content || '')\n  .replace(/\\*\\*(.*?)\\*\\*/g, '$1')\n  .replace(/__(.*?)__/g, '$1')\n  .replace(/^#{1,6}\\s+/gm, '')\n  .replace(/`([^`]+)`/g, '$1');\nconst rawName = String(input.fileName || 'document')\n  .replace(/\\.(pdf|xlsx|xls|csv|docx?|rtf|txt)$/i, '')\n  .replace(/[^a-zA-Z0-9_-]/g, '_');\n\nconst esc = (s) => s.replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)').replace(/[^\\x20-\\x7E]/g, ' ');\n\nconst wrap = (text, maxChars) => {\n  const out = [];\n  for (const para of text.split(/\\r?\\n/)) {\n    if (!para.trim()) { out.push(''); continue; }\n    let line = '';\n    for (const word of para.split(/\\s+/)) {\n      if ((line + ' ' + word).trim().length > maxChars) {\n        if (line) out.push(line);\n        line = word;\n      } else {\n        line = line ? line + ' ' + word : word;\n      }\n    }\n    if (line) out.push(line);\n  }\n  return out;\n};\n\nconst lines = [title, '='.repeat(Math.min(title.length, 60)), '', ...wrap(body, 85)];\nconst linesPerPage = 44;\nconst pages = [];\nfor (let i = 0; i < lines.length; i += linesPerPage) {\n  pages.push(lines.slice(i, i + linesPerPage));\n}\nif (pages.length === 0) pages.push(['Empty document']);\n\nconst objs = [];\nobjs.push('1 0 obj\\n<< /Type /Catalog /Pages 2 0 R >>\\nendobj\\n');\nconst pageIds = [];\nlet nextId = 4;\nconst pageContents = [];\nfor (const pageLines of pages) {\n  const pId = nextId++;\n  const cId = nextId++;\n  pageIds.push(pId);\n  let stream = 'BT\\n/F1 11 Tf\\n50 750 Td\\n15 TL\\n';\n  pageLines.forEach((l, idx) => {\n    if (idx === 0 && pages.indexOf(pageLines) === 0) {\n      stream += '/F1 14 Tf\\n(' + esc(l) + ') Tj\\nT*\\n/F1 11 Tf\\n';\n    } else {\n      stream += '(' + esc(l) + ') Tj\\nT*\\n';\n    }\n  });\n  stream += 'ET';\n  pageContents.push({ pId, cId, stream });\n}\nobjs.push(`2 0 obj\\n<< /Type /Pages /Kids [${pageIds.map(id => id + ' 0 R').join(' ')}] /Count ${pageIds.length} >>\\nendobj\\n`);\nobjs.push('3 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\\nendobj\\n');\nfor (const pc of pageContents) {\n  objs.push(`${pc.pId} 0 obj\\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${pc.cId} 0 R /Resources << /Font << /F1 3 0 R >> >> >>\\nendobj\\n`);\n  objs.push(`${pc.cId} 0 obj\\n<< /Length ${Buffer.byteLength(pc.stream, 'utf8')} >>\\nstream\\n${pc.stream}\\nendstream\\nendobj\\n`);\n}\n\nlet pdf = '%PDF-1.4\\n';\nconst offsets = [0];\nfor (const o of objs) {\n  offsets.push(Buffer.byteLength(pdf, 'utf8'));\n  pdf += o;\n}\nconst xrefPos = Buffer.byteLength(pdf, 'utf8');\npdf += `xref\\n0 ${objs.length + 1}\\n0000000000 65535 f \\n`;\nfor (let i = 1; i < offsets.length; i++) {\n  pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \\n';\n}\npdf += `trailer\\n<< /Size ${objs.length + 1} /Root 1 0 R >>\\nstartxref\\n${xrefPos}\\n%%EOF`;\n\nreturn [{\n  json: { ...input, generatedFileName: rawName + '.pdf' },\n  binary: {\n    data: {\n      data: Buffer.from(pdf, 'utf8').toString('base64'),\n      mimeType: 'application/pdf',\n      fileName: rawName + '.pdf',\n      fileExtension: 'pdf',\n    },\n  },\n}];"
+      }
+    },
+    {
+      "id": "c4ec3e3d-41bf-4fe3-8b5c-e252d4d49f20",
+      "name": "Parse Spreadsheet Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        192
+      ],
+      "parameters": {
+        "jsCode": "// Parses JSON array string into table rows for Convert to File (xlsx)\nconst input = $input.first().json;\nlet rows = [];\ntry {\n  const parsed = JSON.parse(input.content || '[]');\n  if (Array.isArray(parsed)) rows = parsed;\n  else if (parsed && typeof parsed === 'object') rows = [parsed];\n  else rows = [{ Title: input.title || 'Sheet', Content: String(input.content || '') }];\n} catch {\n  rows = String(input.content || '').split(/\\r?\\n/).filter(Boolean).map((line, i) => ({ Row: i + 1, Content: line }));\n}\nif (rows.length === 0) rows = [{ Title: input.title || 'Sheet', Content: '' }];\nreturn rows.map(r => ({ json: r }));"
+      }
+    },
+    {
+      "id": "c2374965-b47f-4b18-9524-ca95728d470c",
+      "name": "Convert to XLSX",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "operation": "xlsx",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "={{ ($(\"When Executed by Another Workflow\").first().json.fileName || \"sheet\").replace(/\\.(pdf|xlsx|xls|csv|docx?|rtf|txt)$/i, \"\").replace(/[^a-zA-Z0-9_-]/g, \"_\") }}.xlsx"
+        }
+      }
+    },
+    {
+      "id": "42f11232-9f26-4ebb-a53f-8ecf1c940f2a",
+      "name": "Parse CSV Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        384
+      ],
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nlet rows = [];\ntry {\n  const parsed = JSON.parse(input.content || '[]');\n  if (Array.isArray(parsed)) rows = parsed;\n  else if (parsed && typeof parsed === 'object') rows = [parsed];\n  else rows = [{ Title: input.title || 'Data', Content: String(input.content || '') }];\n} catch {\n  rows = String(input.content || '').split(/\\r?\\n/).filter(Boolean).map((line, i) => ({ Row: i + 1, Content: line }));\n}\nif (rows.length === 0) rows = [{ Title: input.title || 'Data', Content: '' }];\nreturn rows.map(r => ({ json: r }));"
+      }
+    },
+    {
+      "id": "ed07ccd1-1225-4630-9066-ad14352f9afa",
+      "name": "Convert to CSV",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        384
+      ],
+      "parameters": {
+        "operation": "csv",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "={{ ($(\"When Executed by Another Workflow\").first().json.fileName || \"data\").replace(/\\.(pdf|xlsx|xls|csv|docx?|rtf|txt)$/i, \"\").replace(/[^a-zA-Z0-9_-]/g, \"_\") }}.csv"
+        }
+      }
+    },
+    {
+      "id": "b82dd190-e27a-44cd-ad78-3360f2d47461",
+      "name": "Build RTF Document",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        576
+      ],
+      "parameters": {
+        "jsCode": "// Generates an RTF document compatible with Microsoft Word and Google Docs\nconst input = $input.first().json;\nconst title = String(input.title || 'Document');\nconst content = String(input.content || '');\nconst rawName = String(input.fileName || 'document')\n  .replace(/\\.(pdf|xlsx|xls|csv|docx?|rtf|txt)$/i, '')\n  .replace(/[^a-zA-Z0-9_-]/g, '_');\nconst esc = (s) => s.replace(/\\\\/g, '\\\\\\\\').replace(/\\{/g, '\\\\{').replace(/\\}/g, '\\\\}').replace(/\\r?\\n/g, '\\\\par\\n');\nconst rtf = '{\\\\rtf1\\\\ansi\\\\deff0{\\\\fonttbl{\\\\f0 Arial;}}\\\\fs28\\\\b ' + esc(title) + '\\\\b0\\\\par\\\\par\\\\fs22 ' + esc(content) + '}';\nreturn [{\n  json: { ...input, generatedFileName: rawName + '.rtf' },\n  binary: {\n    data: {\n      data: Buffer.from(rtf, 'utf8').toString('base64'),\n      mimeType: 'application/rtf',\n      fileName: rawName + '.rtf',\n      fileExtension: 'rtf',\n    },\n  },\n}];"
+      }
+    },
+    {
+      "id": "9d8af920-d9cf-4d67-bfef-09f138329636",
+      "name": "Convert to TXT",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        768
+      ],
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "content",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "={{ ($(\"When Executed by Another Workflow\").first().json.fileName || \"note\").replace(/\\.(pdf|xlsx|xls|csv|docx?|rtf|txt)$/i, \"\").replace(/[^a-zA-Z0-9_-]/g, \"_\") }}.txt"
+        }
+      }
+    },
+    {
+      "id": "46abf440-302f-43a3-8507-15c5148f43a5",
+      "name": "Return Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1344,
+        384
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ok",
+              "name": "ok",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "fileType",
+              "name": "fileType",
+              "value": "={{ $(\"When Executed by Another Workflow\").first().json.fileType }}",
+              "type": "string"
+            },
+            {
+              "id": "fileName",
+              "name": "fileName",
+              "value": "={{ $(\"When Executed by Another Workflow\").first().json.fileName }}",
+              "type": "string"
+            },
+            {
+              "id": "recipientPhone",
+              "name": "recipientPhone",
+              "value": "={{ $(\"When Executed by Another Workflow\").first().json.recipientPhone }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a8689704-e381-4fdf-b047-88a79d03610b",
+      "name": "Prepare File Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        384
+      ],
+      "parameters": {
+        "jsCode": "// Read binary buffer cleanly for WAHA JSON base64 upload\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst meta = $input.first().binary.data;\nconst triggerData = $('When Executed by Another Workflow').first().json;\nconst rawPhone = String(triggerData.recipientPhone || '');\nconst chatId = rawPhone.includes('@') ? rawPhone : rawPhone.replace(/[^0-9]/g, '') + '@c.us';\nconst session = triggerData.session || 'default';\nreturn [{\n  json: {\n    session,\n    chatId,\n    mimeType: meta.mimeType || 'application/octet-stream',\n    fileName: meta.fileName || 'document',\n    data: buf.toString('base64'),\n    caption: triggerData.caption || triggerData.title || 'Here is your document',\n  },\n}];"
+      }
+    },
+    {
+      "id": "62babb31-2e13-4525-a2eb-75e073159144",
+      "name": "Send WhatsApp Document",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1120,
+        384
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "contentType": "json",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={{ JSON.stringify({ session: $json.session || \"default\", chatId: $json.chatId, file: { mimetype: $json.mimeType, filename: $json.fileName, data: $json.data }, caption: $json.caption }) }}",
+        "method": "POST",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "http://localhost:3000/api/sendFile"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "executeOnce": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "WAHA API Key"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Route File Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route File Type": {
+      "main": [
+        [
+          {
+            "node": "Build PDF Binary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Parse Spreadsheet Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Parse CSV Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build RTF Document",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Convert to TXT",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Spreadsheet Rows": {
+      "main": [
+        [
+          {
+            "node": "Convert to XLSX",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse CSV Rows": {
+      "main": [
+        [
+          {
+            "node": "Convert to CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build PDF Binary": {
+      "main": [
+        [
+          {
+            "node": "Prepare File Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to XLSX": {
+      "main": [
+        [
+          {
+            "node": "Prepare File Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to CSV": {
+      "main": [
+        [
+          {
+            "node": "Prepare File Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build RTF Document": {
+      "main": [
+        [
+          {
+            "node": "Prepare File Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to TXT": {
+      "main": [
+        [
+          {
+            "node": "Prepare File Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare File Payload": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Document": {
+      "main": [
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wdoao1evrg4B4A7j"
+  },
+  "staticData": null,
+  "nodeGroups": [],
+  "tags": [
+    {
+      "name": "subworkflow"
+    },
+    {
+      "name": "tool"
+    },
+    {
+      "name": "whatsapp"
+    }
+  ],
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
